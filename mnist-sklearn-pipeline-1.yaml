@@ -1,0 +1,431 @@
+# PIPELINE DEFINITION
+# Name: mnist-classifier-dev
+# Description: Detect digits with SKLearn
+# Inputs:
+#    hyperparameters: dict [Default: {'num_epochs': 20.0, 'lr': 0.01}]
+components:
+  comp-load-dataset:
+    executorLabel: exec-load-dataset
+    outputDefinitions:
+      artifacts:
+        x_test_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        x_train_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        y_test_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        y_train_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-model-building:
+    executorLabel: exec-model-building
+    outputDefinitions:
+      artifacts:
+        ml_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-model-serving:
+    executorLabel: exec-model-serving
+    inputDefinitions:
+      artifacts:
+        model_trained:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-model-training:
+    executorLabel: exec-model-training
+    inputDefinitions:
+      artifacts:
+        ml_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        x_test_processed:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        x_train_processed:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        y_test_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        y_train_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        hyperparameters:
+          parameterType: STRUCT
+    outputDefinitions:
+      artifacts:
+        classification_metrics:
+          artifactType:
+            schemaTitle: system.ClassificationMetrics
+            schemaVersion: 0.0.1
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model_trained:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-preprocessing:
+    executorLabel: exec-preprocessing
+    inputDefinitions:
+      artifacts:
+        x_test_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        x_train_artifact:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        x_test_processed:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        x_train_processed:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-load-dataset:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - load_dataset
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.11.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'numpy' 'pandas' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef load_dataset(\n    x_train_artifact: Output[Dataset],\n    x_test_artifact:\
+          \ Output[Dataset],\n    y_train_artifact: Output[Dataset],\n    y_test_artifact:\
+          \ Output[Dataset]\n):\n    import numpy as np\n    import os\n    import\
+          \ shutil\n    from sklearn.datasets import fetch_openml\n    from sklearn.model_selection\
+          \ import train_test_split\n\n    print(\"Downloading MNIST dataset...\"\
+          )\n    mnist = fetch_openml('mnist_784', version=1, parser='auto')\n   \
+          \ X = mnist.data.to_numpy()\n    y = mnist.target.to_numpy().astype(int)\n\
+          \n    # Train / Test \uBD84\uB9AC\n    x_train, x_test, y_train, y_test\
+          \ = train_test_split(X, y, test_size=10000, random_state=42)\n\n    np.save(\"\
+          /tmp/x_train.npy\", x_train)\n    shutil.move(\"/tmp/x_train.npy\", x_train_artifact.path)\n\
+          \n    np.save(\"/tmp/y_train.npy\", y_train)\n    shutil.move(\"/tmp/y_train.npy\"\
+          , y_train_artifact.path)\n\n    np.save(\"/tmp/x_test.npy\", x_test)\n \
+          \   shutil.move(\"/tmp/x_test.npy\", x_test_artifact.path)\n\n    np.save(\"\
+          /tmp/y_test.npy\", y_test)\n    shutil.move(\"/tmp/y_test.npy\", y_test_artifact.path)\n\
+          \n"
+        image: python:3.9
+    exec-model-building:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_building
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.11.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'joblib' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_building(ml_model: Output[Model]):\n    from sklearn.neural_network\
+          \ import MLPClassifier\n    import joblib\n    import os\n    import shutil\n\
+          \n    # Keras \uCF54\uB4DC\uC640 \uB3D9\uC77C\uD558\uAC8C 64, 32 \uB178\uB4DC\
+          \uC758 \uC740\uB2C9\uCE35 \uAD6C\uC131\n    model = MLPClassifier(hidden_layer_sizes=(64,\
+          \ 32), solver='sgd', max_iter=1, random_state=42)\n\n    tmp_path = \"model.joblib\"\
+          \n    joblib.dump(model, tmp_path)\n    shutil.move(tmp_path, ml_model.path)\n\
+          \n"
+        image: python:3.9
+    exec-model-serving:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_serving
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.11.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'kserve==0.11.2'\
+          \ 'kubernetes' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_serving(model_trained: Input[Model]):\n    from kubernetes\
+          \ import client\n    from kserve import KServeClient, constants, utils\n\
+          \    from kserve import V1beta1InferenceService, V1beta1InferenceServiceSpec,\
+          \ V1beta1PredictorSpec, V1beta1SKLearnSpec\n    import time\n\n    # KFP\
+          \ \uC544\uD2F0\uD329\uD2B8 \uACBD\uB85C \uC124\uC815\n    uri = model_trained.uri.replace(\"\
+          minio\", \"s3\")\n    uri = uri.rsplit(\"/\", 2)[0] \n\n    namespace =\
+          \ utils.get_default_target_namespace()\n    name = \"digits-recognizer\"\
+          \n    api_version = constants.KSERVE_GROUP + '/v1beta1'\n\n    isvc = V1beta1InferenceService(\n\
+          \        api_version=api_version,\n        kind=constants.KSERVE_KIND,\n\
+          \        metadata=client.V1ObjectMeta(\n            name=name, namespace=namespace,\
+          \ annotations={'sidecar.istio.io/inject':'false'}\n        ),\n        spec=V1beta1InferenceServiceSpec(\n\
+          \            predictor=V1beta1PredictorSpec(\n                service_account_name=\"\
+          sa-minio-kserve\",\n                sklearn=V1beta1SKLearnSpec(storage_uri=uri)\
+          \  # TensorFlow -> SKLearn \uC73C\uB85C \uC644\uBCBD\uD558\uAC8C \uBCC0\uACBD\
+          \n            )\n        )\n    )\n\n    KServe = KServeClient()\n\n   \
+          \ try:\n        KServe.delete(name=name, namespace=namespace)\n        print(\"\
+          Deleted previous model\")\n    except:\n        print(\"No previous model\
+          \ found to delete\")\n    time.sleep(10)\n\n    KServe.create(isvc)\n  \
+          \  print(\"SKLearn Inference Service Created!\")\n\n"
+        image: python:3.9
+    exec-model-training:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_training
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.11.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'numpy' 'joblib' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_training(\n    ml_model: Input[Model],\n    x_train_processed:\
+          \ Input[Dataset],\n    x_test_processed: Input[Dataset],\n    y_train_artifact:\
+          \ Input[Dataset],\n    y_test_artifact: Input[Dataset],\n    hyperparameters:\
+          \ dict,\n    metrics: Output[Metrics],\n    classification_metrics: Output[ClassificationMetrics],\n\
+          \    model_trained: Output[Model]\n):\n    import numpy as np\n    import\
+          \ joblib\n    import os\n    from sklearn.metrics import confusion_matrix,\
+          \ log_loss\n\n    x_train = np.load(x_train_processed.path, allow_pickle=True)\n\
+          \    x_test = np.load(x_test_processed.path, allow_pickle=True)\n    y_train\
+          \ = np.load(y_train_artifact.path, allow_pickle=True)\n    y_test = np.load(y_test_artifact.path,\
+          \ allow_pickle=True)\n\n    model = joblib.load(ml_model.path)\n\n    #\
+          \ \uD558\uC774\uD37C\uD30C\uB77C\uBBF8\uD130 \uC8FC\uC785\n    lr = float(hyperparameters.get(\"\
+          lr\", 0.001))\n    no_epochs = int(hyperparameters.get(\"num_epochs\", 20))\n\
+          \    model.set_params(learning_rate_init=lr, max_iter=no_epochs)\n\n   \
+          \ # \uBAA8\uB378 \uD559\uC2B5\n    print(\"Training model...\")\n    model.fit(x_train,\
+          \ y_train)\n\n    # \uBAA8\uB378 \uD3C9\uAC00\n    y_predict = model.predict(x_test)\n\
+          \    y_prob = model.predict_proba(x_test)\n\n    model_accuracy = model.score(x_test,\
+          \ y_test)\n    model_loss = log_loss(y_test, y_prob)\n\n    # Confusion\
+          \ Matrix \uB85C\uAE45\n    cmatrix = confusion_matrix(y_test, y_predict).tolist()\n\
+          \    numbers_list = ['0','1','2','3','4','5','6','7','8','9']\n    classification_metrics.log_confusion_matrix(numbers_list,\
+          \ cmatrix)\n\n    metrics.log_metric(\"Test loss\", model_loss)\n    metrics.log_metric(\"\
+          Test accuracy\", model_accuracy)\n\n    # KFServing(KServe)\uB97C \uC704\
+          \uD55C \uBAA8\uB378 \uC800\uC7A5 (KServe Sklearn\uC740 \uB514\uB809\uD1A0\
+          \uB9AC \uC548\uC758 model.joblib \uD30C\uC77C\uC744 \uCC3E\uC74C)\n    serving_path\
+          \ = os.path.join(model_trained.path, \"1\")\n    os.makedirs(serving_path,\
+          \ exist_ok=True)\n    joblib.dump(model, os.path.join(serving_path, \"model.joblib\"\
+          ))\n\n"
+        image: python:3.9
+    exec-preprocessing:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - preprocessing
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.11.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'numpy' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef preprocessing(\n    metrics: Output[Metrics],\n    x_train_processed:\
+          \ Output[Dataset],\n    x_test_processed: Output[Dataset],\n    x_train_artifact:\
+          \ Input[Dataset],\n    x_test_artifact: Input[Dataset]\n):\n    import numpy\
+          \ as np\n    import os\n    import shutil\n\n    x_train = np.load(x_train_artifact.path,\
+          \ allow_pickle=True)\n    x_test = np.load(x_test_artifact.path, allow_pickle=True)\n\
+          \n    # Scikit-learn \uBAA8\uB378\uC740 \uD3C9\uD0C4\uD654\uB41C 1D \uBC30\
+          \uC5F4(784)\uC744 \uAE30\uB300\uD558\uBBC0\uB85C Reshape \uC791\uC5C5 \uC0DD\
+          \uB7B5\n    # \uC815\uADDC\uD654(Normalization)\uB9CC \uC218\uD589\n   \
+          \ x_train = x_train / 255.0\n    x_test = x_test / 255.0\n\n    metrics.log_metric(\"\
+          Len x_train\", x_train.shape[0])\n    metrics.log_metric(\"Len x_test\"\
+          , x_test.shape[0])\n\n    np.save(\"tmp_x_train.npy\", x_train)\n    shutil.move(\"\
+          tmp_x_train.npy\", x_train_processed.path)\n\n    np.save(\"tmp_x_test.npy\"\
+          , x_test)\n    shutil.move(\"tmp_x_test.npy\", x_test_processed.path)\n\n"
+        image: python:3.9
+pipelineInfo:
+  description: Detect digits with SKLearn
+  name: mnist-classifier-dev
+root:
+  dag:
+    tasks:
+      load-dataset:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-load-dataset
+        taskInfo:
+          name: load-dataset
+      model-building:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-building
+        taskInfo:
+          name: model-building
+      model-serving:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-serving
+        dependentTasks:
+        - model-training
+        inputs:
+          artifacts:
+            model_trained:
+              taskOutputArtifact:
+                outputArtifactKey: model_trained
+                producerTask: model-training
+        taskInfo:
+          name: model-serving
+      model-training:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-training
+        dependentTasks:
+        - load-dataset
+        - model-building
+        - preprocessing
+        inputs:
+          artifacts:
+            ml_model:
+              taskOutputArtifact:
+                outputArtifactKey: ml_model
+                producerTask: model-building
+            x_test_processed:
+              taskOutputArtifact:
+                outputArtifactKey: x_test_processed
+                producerTask: preprocessing
+            x_train_processed:
+              taskOutputArtifact:
+                outputArtifactKey: x_train_processed
+                producerTask: preprocessing
+            y_test_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: y_test_artifact
+                producerTask: load-dataset
+            y_train_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: y_train_artifact
+                producerTask: load-dataset
+          parameters:
+            hyperparameters:
+              componentInputParameter: hyperparameters
+        taskInfo:
+          name: model-training
+      preprocessing:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-preprocessing
+        dependentTasks:
+        - load-dataset
+        inputs:
+          artifacts:
+            x_test_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: x_test_artifact
+                producerTask: load-dataset
+            x_train_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: x_train_artifact
+                producerTask: load-dataset
+        taskInfo:
+          name: preprocessing
+  inputDefinitions:
+    parameters:
+      hyperparameters:
+        defaultValue:
+          lr: 0.01
+          num_epochs: 20.0
+        isOptional: true
+        parameterType: STRUCT
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.11.0
